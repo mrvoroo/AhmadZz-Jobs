@@ -236,7 +236,7 @@ function scan_(days, silent) {
       added++;
 
       if (r.app) {
-        var newStatus = { Interview: 'Interview', Rejection: 'Rejected', Offer: 'Offer', Assessment: 'Replied', Question: 'Replied' }[r.cat];
+        var newStatus = { Interview: 'Interview', Rejection: 'Rejected', Offer: 'Offer', Assessment: 'Replied', Question: 'Replied', Confirmation: 'Applied' }[r.cat];
         var rank = { Draft: 0, Applied: 1, Replied: 2, Interview: 3, Rejected: 3, Offer: 4 };
         if (newStatus && (rank[newStatus] || 0) >= (rank[r.app.Status] || 0) && r.app.Status !== newStatus) {
           setAppField_(r.app.ID, 'Status', newStatus);
@@ -257,7 +257,7 @@ function scan_(days, silent) {
 function analyze_(apps, from, subject, text) {
   var body = text.slice(0, 2500);
   var all = subject + '\n' + body;
-  var app = matchApp_(apps, norm_(from + ' ' + subject + ' ' + body.slice(0, 1500)));
+  var app = matchApp_(apps, subject, from.replace(/<.*>/, ''), body.slice(0, 1500));
   var noise = NOISE_SENDER.test(from) || NOISE_SUBJECT.test(subject);
   var cat = classify_(subject, body);
   // Bulk / promo mail is dropped unless it clearly concerns one of your applications.
@@ -293,17 +293,41 @@ function companyFrom_(subject, from) {
   return m ? m[1].trim() : senderName_(from).replace(/\s+via linkedin/i, '').replace(/\s*(hr|careers|talent acquisition|recruitment|jobs)$/i, '').trim();
 }
 
-function matchApp_(apps, hay) {
-  var best = null, bestScore = 0;
-  apps.forEach(function (a) {
-    if (!a.Company) return;
-    var name = norm_(a.Company).replace(/[^a-z0-9\u0600-\u06ff ]/g, ' ');
-    var words = name.split(/\s+/).filter(function (w) { return w.length > 2 && !/^(company|group|solutions?|technolog(y|ies)|middle|east|consult(ing)?|services|holding|limited|ltd|inc|llc|co|the|and|confidential)$/.test(w); });
-    var score = 0;
-    words.forEach(function (w) { if (new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(hay)) score += w.length; });
-    if (score > bestScore) { bestScore = score; best = a; }
+var STOP_WORDS = /^(company|group|solutions?|technolog(y|ies)|tech|middle|east|consult(ing|ech)?|services|holding|limited|ltd|inc|llc|co|the|and|for|of|saudi|arabia|ksa|egypt|riyadh|jeddah|dammam|cairo|systems?|global|international|digital|motors?|ls|eg)$/;
+
+function appWords_(company) {
+  var name = norm_(company).replace(/confidentiel/g, 'confidential').replace(/[^a-z0-9\u0600-\u06ff ]/g, ' ');
+  var all = name.split(/\s+/).filter(function (w) { return w.length > 1; });
+  return all.filter(function (w) { return w.length > 2 && !STOP_WORDS.test(w); });
+}
+
+function scoreApp_(a, hay) {
+  var score = 0;
+  var words = appWords_(a.Company);
+  if (!words.length) {
+    // A name made only of common words (e.g. "Systems Arabia") must appear as a whole phrase.
+    var phrase = norm_(a.Company).replace(/[^a-z0-9\u0600-\u06ff ]/g, ' ').replace(/\s+/g, ' ').trim();
+    return phrase && hay.replace(/\s+/g, ' ').indexOf(phrase) >= 0 ? phrase.length : 0;
+  }
+  words.forEach(function (w) {
+    if (new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(hay)) score += w.length;
   });
-  return bestScore >= 4 ? best : null;
+  return score;
+}
+
+/* The subject decides first (it names the company), then the sender, then the body. */
+function matchApp_(apps, subject, from, body) {
+  var parts = [norm_(subject).replace(/confidentiel/g, 'confidential'), norm_(from), norm_(body)];
+  for (var i = 0; i < parts.length; i++) {
+    var best = null, bestScore = 0;
+    apps.forEach(function (a) {
+      if (!a.Company) return;
+      var sc = scoreApp_(a, parts[i]);
+      if (sc > bestScore) { bestScore = sc; best = a; }
+    });
+    if (bestScore >= 4) return best;
+  }
+  return null;
 }
 
 /* ---------------- one-time repair ----------------
@@ -331,6 +355,9 @@ function repair() {
       ss.moveActiveSheet(1);
     }
   }
+  // Statuses are rebuilt from the emails below (only automatic statuses; Draft stays until a confirmation arrives).
+  var aSh = appsSheet_(), aVals = aSh.getDataRange().getValues(), sc = aVals[0].indexOf('Status');
+  for (var i = 1; i < aVals.length; i++) if (/^(Replied|Interview|Rejected)$/.test(aVals[i][sc])) aSh.getRange(i + 1, sc + 1).setValue('Applied');
   var emailSh = ss.getSheetByName(SHEET_EMAILS);
   var removed = 0;
   rows_(emailSh).forEach(function (e) {
