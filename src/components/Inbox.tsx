@@ -14,9 +14,24 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
   const [text, setText] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
-  const list = [...emails].sort((a, b) => String(b.Date).localeCompare(String(a.Date)))
+  const sorted = [...emails].sort((a, b) => String(b.Date).localeCompare(String(a.Date)))
+  const groups = {
+    pending: sorted.filter((e) => e.ReplyStatus === 'Pending'),
+    replies: sorted.filter((e) => e.Category !== 'Confirmation'),
+    confirm: sorted.filter((e) => e.Category === 'Confirmation'),
+    all: sorted,
+  }
+  const tabs: { id: keyof typeof groups; label: string }[] = [
+    { id: 'pending', label: 'محتاج ردك' },
+    { id: 'replies', label: 'ردود الشركات' },
+    { id: 'confirm', label: 'تأكيد استلام' },
+    { id: 'all', label: 'الكل' },
+  ]
+  const [tab, setTab] = useState<keyof typeof groups>(groups.pending.length ? 'pending' : groups.replies.length ? 'replies' : 'all')
+  const [more, setMore] = useState(false)
+  const list = more ? groups[tab] : groups[tab].slice(0, 6)
 
-  if (!list.length) {
+  if (!sorted.length) {
     return (
       <div className="glass flex flex-col items-center gap-3 p-10 text-center">
         <InboxIcon className="text-white/30" size={36} />
@@ -27,13 +42,22 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
 
   return (
     <>
+      <div className="mb-4 flex flex-wrap gap-2">
+        {tabs.map((t) => (
+          <button key={t.id} onClick={() => { setTab(t.id); setMore(false) }}
+            className={`rounded-full px-3.5 py-1.5 text-sm transition ${tab === t.id ? 'bg-white text-black' : 'bg-white/5 text-white/70 hover:bg-white/10'}`}>
+            {t.label} <span className="num opacity-60">({groups[t.id].length})</span>
+          </button>
+        ))}
+      </div>
       <div className="space-y-3">
+        {!list.length && <div className="glass p-6 text-center text-sm text-white/55">{tab === 'pending' ? 'مفيش إيميلات مستنية ردك دلوقتي.' : tab === 'replies' ? 'لسه مفيش ردود من شركات. أول ما حد يرد هيظهر هنا وهيجيلك إشعار.' : 'مفيش حاجة هنا.'}</div>}
         {list.map((e, i) => {
           const c = CAT_COLOR[e.Category] || '#94a3b8'
           const pending = e.ReplyStatus === 'Pending'
           return (
             <motion.button key={e.ID} onClick={() => { setOpen(e); setText(e.DraftText || ''); setConfirm(false) }}
-              initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.05 }}
+              initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 6) * 0.04 }}
               className={`glass block w-full p-4 text-start ${pending ? 'ring-1 ring-emerald-300/40' : ''}`}>
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="rounded-full px-2.5 py-0.5 text-xs font-medium" style={{ background: c + '22', color: c }}>{CATEGORY_AR[e.Category] || e.Category}</span>
@@ -42,11 +66,16 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
                 <span className="num ms-auto text-xs text-white/40">{String(e.Date).slice(0, 16).replace('T', ' ')}</span>
               </div>
               <div className="truncate font-semibold" dir="auto">{e.Subject}</div>
-              <div className="truncate text-sm text-white/55" dir="auto">{e.Company || e.From}</div>
+              <div className="truncate text-sm text-white/55" dir="auto">{e.Company || String(e.From).replace(/<.*>/, '').replace(/"/g, '')}</div>
               <p className="mt-1 line-clamp-2 text-sm text-white/45" dir="auto">{e.Snippet}</p>
             </motion.button>
           )
         })}
+        {groups[tab].length > 6 && (
+          <button onClick={() => setMore(!more)} className="w-full rounded-xl bg-white/5 py-2.5 text-sm text-white/70 hover:bg-white/10">
+            {more ? 'عرض أقل' : `عرض الكل (${groups[tab].length})`}
+          </button>
+        )}
       </div>
 
       <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.Company || 'إيميل'}>

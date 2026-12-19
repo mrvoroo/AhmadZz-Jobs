@@ -48,7 +48,7 @@ function installTrigger() {
     if (t.getHandlerFunction() === 'checkInbox') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('checkInbox').timeBased().everyMinutes(10).create();
-  log_('Inbox check scheduled every 10 minutes');
+  log_('فحص الإيميل كل 10 دقايق اشتغل');
 }
 
 function ensureSheet_(ss, name, headers) {
@@ -82,7 +82,7 @@ function doPost(e) {
       case 'sendReply': return json_(sendReply_(body.emailId, body.text));
       case 'skipReply': return json_(setEmailField_(body.emailId, 'ReplyStatus', 'Not needed'));
       case 'saveNote': return json_(setAppField_(body.id, 'Notes', body.note));
-      case 'checkNow': checkInbox(); return json_({ ok: true });
+      case 'checkNow': return json_({ ok: true, added: checkInbox() });
       case 'testNotify': notify_('AhmadZz Jobs: notifications are working.'); return json_({ ok: true });
       default: return json_({ ok: false, error: 'unknown action' });
     }
@@ -103,7 +103,7 @@ function json_(obj) {
 function readAll_() {
   var ss = SpreadsheetApp.getActive();
   return {
-    applications: rows_(ss.getSheetByName(SHEET_APPS)),
+    applications: rows_(appsSheet_()),
     emails: rows_(ss.getSheetByName(SHEET_EMAILS)),
     activity: rows_(ss.getSheetByName(SHEET_ACTIVITY)).slice(-60),
     updatedAt: new Date().toISOString()
@@ -133,7 +133,7 @@ function findRow_(sh, idCol, id) {
 }
 
 function setAppField_(id, field, value) {
-  var sh = SpreadsheetApp.getActive().getSheetByName(SHEET_APPS);
+  var sh = appsSheet_();
   var f = findRow_(sh, 'ID', id);
   if (!f) return { ok: false, error: 'not found' };
   sh.getRange(f.row, f.head.indexOf(field) + 1).setValue(value);
@@ -143,7 +143,7 @@ function setAppField_(id, field, value) {
 
 function setStatus_(id, status) {
   var r = setAppField_(id, 'Status', status);
-  if (r.ok) log_('Status of #' + id + ' set to ' + status);
+  if (r.ok) log_('تغيير حالة #' + id + ' إلى ' + status);
   return r;
 }
 
@@ -177,88 +177,191 @@ function sendReply_(emailId, text) {
   }
   sh.getRange(f.row, f.head.indexOf('ReplyStatus') + 1).setValue('Sent');
   sh.getRange(f.row, f.head.indexOf('DraftText') + 1).setValue(body);
-  log_('Reply sent to ' + get('From') + ' (' + get('Subject') + ')');
+  log_('اتبعت رد على ' + senderName_(get('From')) + ' - ' + get('Subject'));
   return { ok: true };
 }
 
 /* ---------------- Gmail scan ---------------- */
 
-var ATS_SENDERS = /workable|greenhouse|lever\.co|smartrecruiters|bayt|linkedin|naukrigulf|gulftalent|wuzzuf|zoho ?recruit|bamboohr|teamtailor|recruitee|myworkday|successfactors|taleo|jobs-noreply/i;
-var JOB_WORDS = /application|applying|applied|interview|candidate|position|role|vacancy|recruit|hiring|resume|cv\b|مقابلة|وظيفة|طلبك|التقديم|ترشيح/i;
+// Bulk mail that is never a reply to an application: job alerts, newsletters, account/security mail.
+var NOISE_SENDER = /job ?alerts?|jobalerts|jobs-listings|glassdoor|naukrigulf|newsletter|news@|digest|marketing|notifications?@|security|accounts?@|no-?reply@(bayt|gulftalent)/i;
+var NOISE_SUBJECT = /jobs? for you|new jobs|more jobs|is hiring|are hiring|hiring for|job alert|apply now|you may be a fit|similar to|recommended|top \d+|matches|password|verify|verification|sign[- ]?in|security|welcome to|newsletter|webinar|weekly|digest|people of the year|connect|invitation to connect|النشرة|تطابقات|اختيارات اليوم|وظائف جديدة|كلمة المرور/i;
 
-function checkInbox() {
+// Strong signals (checked in this order).
+var RX_OFFER = /offer letter|job offer|pleased to offer|happy to offer|extend (you )?an offer|عرض وظيفي|عرض عمل/i;
+var RX_REJECT = /unfortunately|not (be )?(moving|proceeding) forward|decided to (move|proceed) with other|other candidates|not been successful|were not selected|position has been filled|regret to inform|للأسف|نعتذر عن/i;
+var RX_INVITE = /invite you (to|for) (an?|the|a short|a brief)? ?(interview|call|meeting|chat)|interview invitation|invitation (to|for) (an? )?interview|schedule (an?|your|the) (interview|call)|book (a|your) (slot|time|interview)|calendly\.com|share your availability|let us know your availability|when (are|would) you (be )?available|shortlisted|move (you )?forward to the next (stage|step)|دعوة (لـ|ل)?مقابلة|تحديد موعد (ال)?مقابلة|ترشيحك/i;
+var RX_ASSESS = /online assessment|technical (test|assessment)|take[- ]home|hackerrank|codility|testgorilla|coding (test|challenge)|complete (the|this|an) (assessment|test|task)|اختبار/i;
+var RX_CONFIRM = /thank(s| you) for (applying|your application|your interest)|application (was|has been) (sent|received|submitted)|your application was sent|we (have )?received your application|received your (application|cv|resume)|application (received|confirmation)|we will review|review your application|شكرا(ً)? (لك )?على (تقديمك|اهتمامك)|تم استلام طلبك/i;
+var RX_QUESTION = /please (send|share|provide|confirm|fill|complete)|could you (please )?(send|share|provide|confirm|tell)|can you (please )?(send|share|provide|confirm)|(expected|current) salary|notice period|are you (still )?interested|برجاء|يرجى (إرسال|تزويد|تأكيد)|نرجو (إرسال|تزويد)/i;
+var NOREPLY = /no-?reply|noreply|do-not-reply|donotreply|notifications?@|mailer/i;
+
+function scanQuery_(days) { return 'in:inbox newer_than:' + days + 'd -from:me -category:promotions'; }
+
+function checkInbox() { return scan_(2, false); }
+
+/* Scans Gmail. silent=true: no notifications and no activity spam (used by repair). */
+function scan_(days, silent) {
   var ss = SpreadsheetApp.getActive();
   var me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
-  var apps = rows_(ss.getSheetByName(SHEET_APPS));
+  var apps = rows_(appsSheet_());
   var emailSh = ss.getSheetByName(SHEET_EMAILS);
   var known = {};
   rows_(emailSh).forEach(function (e) { known[e.MessageId] = true; });
 
-  var threads = GmailApp.search('in:inbox newer_than:7d -from:me', 0, 60);
+  var threads = GmailApp.search(scanQuery_(days), 0, 150);
   var added = 0;
   threads.forEach(function (t) {
     t.getMessages().forEach(function (m) {
       if (known[m.getId()]) return;
+      if (m.getDate().getTime() < Date.now() - days * 86400000) return;
       var from = m.getFrom();
       if (me && from.toLowerCase().indexOf(me) >= 0) return;
       var subject = m.getSubject() || '';
-      var text = (m.getPlainBody() || '').slice(0, 4000);
-      var hay = (from + ' ' + subject + ' ' + text).toLowerCase();
-      var app = matchApp_(apps, hay);
-      var jobLike = ATS_SENDERS.test(from) || JOB_WORDS.test(subject + ' ' + text.slice(0, 800));
-      if (!app && !jobLike) return;
+      var text = (m.getPlainBody() || '').slice(0, 5000);
+      var r = analyze_(apps, from, subject, text);
+      if (!r) return;
 
-      var cat = classify_(subject + ' ' + text);
-      var needsReply = (cat === 'Interview' || cat === 'Question') && !/no-?reply|noreply|do-not-reply/i.test(from);
       var draftText = '', draftId = '';
-      if (needsReply) {
-        draftText = writeDraft_(cat, app, from, subject, text);
+      if (r.needsReply) {
+        draftText = writeDraft_(r.cat, r.app, from, subject, text);
         try { draftId = m.createDraftReply(draftText).getId(); } catch (err) { draftId = ''; }
       }
       var id = Utilities.getUuid().slice(0, 8);
-      emailSh.appendRow([id, m.getDate(), from, subject, text.slice(0, 280).replace(/\s+/g, ' '),
-        app ? app.Company : '', app ? app.ID : '', cat, needsReply ? 'Yes' : 'No',
-        t.getId(), m.getId(), draftId, draftText, needsReply ? 'Pending' : 'Not needed',
-        'https://mail.google.com/mail/u/0/#inbox/' + t.getId()]);
+      emailSh.appendRow([id, m.getDate(), from, subject, clean_(text).slice(0, 300),
+        r.app ? r.app.Company : companyFrom_(subject, from), r.app ? r.app.ID : '', r.cat, r.needsReply ? 'Yes' : 'No',
+        t.getId(), m.getId(), draftId, draftText, r.needsReply ? 'Pending' : 'Not needed',
+        'https://mail.google.com/mail/u/0/#all/' + t.getId()]);
       known[m.getId()] = true;
       added++;
 
-      if (app) {
-        var newStatus = { Interview: 'Interview', Rejection: 'Rejected', Offer: 'Offer' }[cat];
-        if (newStatus) setStatus_(app.ID, newStatus);
-        else if (app.Status === 'Applied' && cat !== 'Confirmation') setStatus_(app.ID, 'Replied');
+      if (r.app) {
+        var newStatus = { Interview: 'Interview', Rejection: 'Rejected', Offer: 'Offer', Assessment: 'Replied', Question: 'Replied' }[r.cat];
+        var rank = { Draft: 0, Applied: 1, Replied: 2, Interview: 3, Rejected: 3, Offer: 4 };
+        if (newStatus && (rank[newStatus] || 0) >= (rank[r.app.Status] || 0) && r.app.Status !== newStatus) {
+          setAppField_(r.app.ID, 'Status', newStatus);
+          r.app.Status = newStatus;
+        }
       }
-      notify_(icon_(cat) + ' ' + (app ? app.Company : senderName_(from)) + '\n' + subject +
-        (needsReply ? '\n\nA reply draft is ready in the app. Review it, then press Send.' : ''));
-      log_('New email (' + cat + ') from ' + senderName_(from) + ': ' + subject);
+      if (!silent && r.cat !== 'Confirmation') {
+        notify_(icon_(r.cat) + ' ' + (r.app ? r.app.Company : senderName_(from)) + '\n' + subject +
+          (r.needsReply ? '\n\nA reply draft is ready in the app. Review it, then press Send.' : ''));
+      }
+      if (!silent) log_(catAr_(r.cat) + ': ' + (r.app ? r.app.Company : senderName_(from)) + ' - ' + subject);
     });
   });
   return added;
 }
 
+/* Returns null for mail that is not about your applications. */
+function analyze_(apps, from, subject, text) {
+  var body = text.slice(0, 2500);
+  var all = subject + '\n' + body;
+  var app = matchApp_(apps, norm_(from + ' ' + subject + ' ' + body.slice(0, 1500)));
+  var noise = NOISE_SENDER.test(from) || NOISE_SUBJECT.test(subject);
+  var cat = classify_(subject, body);
+  // Bulk / promo mail is dropped unless it clearly concerns one of your applications.
+  if (noise && !(app && cat !== 'Info')) return null;
+  if (!app && cat === 'Info') return null;
+  if (!app && cat === 'Question' && NOREPLY.test(from)) return null;
+  var person = !NOREPLY.test(from) && !/linkedin\.com|workable|greenhouse|lever\.co|smartrecruiters|bayt|gulftalent|wuzzuf|myworkday|successfactors|taleo/i.test(from.replace(/.*</, ''));
+  var needsReply = (cat === 'Interview' || cat === 'Question' || cat === 'Offer' || (cat === 'Assessment' && person)) && !NOREPLY.test(from);
+  return { app: app, cat: cat, needsReply: needsReply };
+}
+
+function classify_(subject, body) {
+  var all = subject + '\n' + body;
+  if (RX_OFFER.test(all)) return 'Offer';
+  // An auto "thanks for applying" stays a confirmation even if its body mentions interviews or "unfortunately".
+  if (RX_CONFIRM.test(subject)) return RX_INVITE.test(body) && !RX_CONFIRM.test(body) ? 'Interview' : 'Confirmation';
+  if (RX_REJECT.test(all)) return 'Rejection';
+  if (RX_INVITE.test(all)) return 'Interview';
+  if (RX_ASSESS.test(all)) return 'Assessment';
+  if (RX_CONFIRM.test(all)) return 'Confirmation';
+  if (RX_QUESTION.test(all)) return 'Question';
+  return 'Info';
+}
+
+function norm_(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function clean_(s) { return String(s).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim(); }
+
+function companyFrom_(subject, from) {
+  var m = subject.match(/(?:sent to|applying to|application to|at|from)\s+([^|,\-–]+)$/i);
+  return m ? m[1].trim() : senderName_(from).replace(/\s+via linkedin/i, '').replace(/\s*(hr|careers|talent acquisition|recruitment|jobs)$/i, '').trim();
+}
+
 function matchApp_(apps, hay) {
   var best = null, bestScore = 0;
   apps.forEach(function (a) {
-    var name = String(a.Company || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06FF ]/g, ' ');
-    var words = name.split(/\s+/).filter(function (w) { return w.length > 3 && !/company|group|solutions|technologies|middle|east|consult|services|holding|limited|confidential/.test(w); });
+    if (!a.Company) return;
+    var name = norm_(a.Company).replace(/[^a-z0-9\u0600-\u06ff ]/g, ' ');
+    var words = name.split(/\s+/).filter(function (w) { return w.length > 2 && !/^(company|group|solutions?|technolog(y|ies)|middle|east|consult(ing)?|services|holding|limited|ltd|inc|llc|co|the|and|confidential)$/.test(w); });
     var score = 0;
-    words.forEach(function (w) { if (hay.indexOf(w) >= 0) score += w.length; });
-    var role = String(a.Role || '').toLowerCase();
-    if (role && hay.indexOf(role.slice(0, 24)) >= 0) score += 10;
+    words.forEach(function (w) { if (new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(hay)) score += w.length; });
     if (score > bestScore) { bestScore = score; best = a; }
   });
-  return bestScore >= 5 ? best : null;
+  return bestScore >= 4 ? best : null;
 }
 
-function classify_(s) {
-  var t = s.toLowerCase();
-  if (/offer letter|job offer|pleased to offer|عرض وظيفي|عرض عمل/.test(t)) return 'Offer';
-  if (/interview|schedule a (call|meeting)|availability|available for a call|meet with|calendly|teams meeting|zoom|مقابلة|موعد/.test(t)) return 'Interview';
-  if (/unfortunately|not (be )?moving forward|regret|other candidates|not been successful|position has been filled|للأسف|نعتذر/.test(t)) return 'Rejection';
-  if (/assessment|assignment|test link|hackerrank|codility|task/.test(t)) return 'Assessment';
-  if (/received your application|thank you for (applying|your application)|application (was|has been) (sent|received|submitted)|we will review/.test(t)) return 'Confirmation';
-  if (/\?|please (send|share|provide|confirm)|could you|can you|kindly|يرجى|نرجو/.test(t)) return 'Question';
-  return 'Info';
+/* ---------------- one-time repair ----------------
+ * Run once after updating the code:
+ *  - moves the 18 applications into the "Applications" tab,
+ *  - deletes the reply drafts this script created by mistake (job alerts / newsletters),
+ *  - rebuilds the Emails tab from the last 30 days with the new rules (no notifications).
+ */
+function repair() {
+  var ss = SpreadsheetApp.getActive();
+  var appsSh = ss.getSheetByName(SHEET_APPS);
+  if (!appsSh || appsSh.getLastRow() < 2) {
+    var src = null;
+    ss.getSheets().forEach(function (sh) {
+      if (sh.getName() === SHEET_APPS || src) return;
+      var head = sh.getLastRow() > 1 ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0] : [];
+      if (head.indexOf('Company') >= 0 && head.indexOf('Role') >= 0) src = sh;
+    });
+    if (src) {
+      if (appsSh) ss.deleteSheet(appsSh);
+      src.setName(SHEET_APPS);
+      src.setFrozenRows(1);
+      src.getRange(1, 1, 1, src.getLastColumn()).setFontWeight('bold');
+      ss.setActiveSheet(src);
+      ss.moveActiveSheet(1);
+    }
+  }
+  var emailSh = ss.getSheetByName(SHEET_EMAILS);
+  var removed = 0;
+  rows_(emailSh).forEach(function (e) {
+    if (e.DraftId && e.ReplyStatus === 'Pending') {
+      try { GmailApp.getDraft(e.DraftId).deleteDraft(); removed++; } catch (err) { /* already gone or sent */ }
+    }
+  });
+  if (emailSh.getLastRow() > 1) emailSh.getRange(2, 1, emailSh.getLastRow() - 1, emailSh.getLastColumn()).clearContent();
+  if (emailSh.getMaxRows() > 2) emailSh.deleteRows(2, emailSh.getMaxRows() - 2);
+  var actSh = ss.getSheetByName(SHEET_ACTIVITY);
+  if (actSh.getLastRow() > 1) actSh.getRange(2, 1, actSh.getLastRow() - 1, actSh.getLastColumn()).clearContent();
+  var n = scan_(30, true);
+  log_('تم إصلاح البيانات: ' + rows_(appsSheet_()).length + ' تقديم، و' + n + ' إيميل متعلق بالتقديمات');
+  Logger.log('apps=' + rows_(appsSheet_()).length + ' emails=' + n + ' draftsRemoved=' + removed);
+}
+
+function appsSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(SHEET_APPS);
+  if (sh && sh.getLastRow() > 1) return sh;
+  var found = null;
+  ss.getSheets().forEach(function (x) {
+    if (found || x.getLastRow() < 2) return;
+    var head = x.getRange(1, 1, 1, x.getLastColumn()).getValues()[0];
+    if (head.indexOf('Company') >= 0 && head.indexOf('Role') >= 0 && x.getName() !== SHEET_EMAILS) found = x;
+  });
+  return found || sh;
+}
+
+function catAr_(cat) {
+  return { Interview: 'مقابلة', Offer: 'عرض وظيفي', Rejection: 'رفض', Question: 'سؤال', Assessment: 'اختبار', Confirmation: 'تأكيد استلام', Info: 'معلومة' }[cat] || cat;
 }
 
 function icon_(cat) {

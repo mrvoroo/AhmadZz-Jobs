@@ -4,12 +4,14 @@ import type { Application, Email } from '../lib/types'
 import { STATUS_AR, STATUS_COLOR } from '../lib/types'
 import { CountUp } from './ui'
 
-export function Hero({ apps, emails, demo }: { apps: Application[]; emails: Email[]; demo: boolean }) {
+export function Hero({ apps, emails }: { apps: Application[]; emails: Email[] }) {
   const sent = apps.filter((a) => a.Status !== 'Draft').length
   const responded = apps.filter((a) => ['Replied', 'Interview', 'Offer', 'Rejected'].includes(a.Status)).length
   const interviews = apps.filter((a) => a.Status === 'Interview' || a.Status === 'Offer').length
   const rate = sent ? (responded / sent) * 100 : 0
   const pending = emails.filter((e) => e.ReplyStatus === 'Pending').length
+  const confirmed = new Set(emails.filter((e) => e.Category === 'Confirmation' && e.AppID !== '').map((e) => String(e.AppID))).size
+  const drafts = apps.filter((a) => a.Status === 'Draft').length
   const hour = new Date().getHours()
   const greet = hour < 12 ? 'صباح الخير' : hour < 18 ? 'نهارك سعيد' : 'مساء الخير'
 
@@ -25,13 +27,17 @@ export function Hero({ apps, emails, demo }: { apps: Application[]; emails: Emai
       <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7 }} className="mb-6">
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/70">
           <Sparkles size={14} className="text-cyan-300" />
-          {demo ? 'وضع تجريبي ببيانات وهمية: اربط الشيت من الإعدادات' : 'متصل بقاعدة البيانات وبيتابع إيميلك'}
+          متصل بالشيت وبيتابع إيميلك كل 10 دقايق
         </div>
         <h1 className="text-3xl font-bold leading-tight sm:text-5xl">
           {greet} يا أحمد،
           <br />
           <span className="text-gradient">كل تقديم خطوة لقدّام.</span>
         </h1>
+        <p className="mt-3 text-sm text-white/55">
+          <span className="num">{sent}</span> تقديم اتبعت، الشركات أكّدت استلام <span className="num">{confirmed}</span> منهم
+          {drafts > 0 && <>، و<span className="num">{drafts}</span> لسه مسودة</>}.
+        </p>
         {pending > 0 && (
           <motion.a href="#inbox" initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ delay: 0.5 }}
             className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-400/15 px-4 py-2 text-sm text-emerald-200 ring-1 ring-emerald-300/30">
