@@ -9,6 +9,16 @@ const CAT_COLOR: Record<string, string> = {
   Interview: '#34d399', Offer: '#fbbf24', Rejection: '#f87171', Question: '#22d3ee', Assessment: '#a78bfa', Confirmation: '#60a5fa', Info: '#94a3b8',
 }
 
+export function who(e: Email) {
+  const c = String(e.Company || '').trim()
+  if (c && !c.startsWith('<')) return c
+  const raw = String(e.From || c)
+  const name = raw.replace(/<.*>/, '').replace(/"/g, '').trim()
+  if (name) return name
+  const dom = raw.match(/@([^>\s]+)/)
+  return dom ? dom[1].replace(/^(mail|email|jobs|careers)\./, '') : raw
+}
+
 export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e: Email, text: string) => Promise<void>; onSkip: (e: Email) => void }) {
   const [open, setOpen] = useState<Email | null>(null)
   const [text, setText] = useState('')
@@ -66,7 +76,7 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
                 <span className="num ms-auto text-xs text-white/40">{String(e.Date).slice(0, 16).replace('T', ' ')}</span>
               </div>
               <div className="truncate font-semibold" dir="auto">{e.Subject}</div>
-              <div className="truncate text-sm text-white/55" dir="auto">{e.Company || String(e.From).replace(/<.*>/, '').replace(/"/g, '')}</div>
+              <div className="truncate text-sm text-white/55" dir="auto">{who(e)}</div>
               <p className="mt-1 line-clamp-2 text-sm text-white/45" dir="auto">{e.Snippet}</p>
             </motion.button>
           )
@@ -78,7 +88,7 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
         )}
       </div>
 
-      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.Company || 'إيميل'}>
+      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open ? who(open) : 'إيميل'}>
         {open && (
           <div className="space-y-4">
             <div className="rounded-xl bg-white/5 p-3">

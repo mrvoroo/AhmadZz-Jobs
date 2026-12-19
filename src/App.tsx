@@ -8,7 +8,7 @@ import { Lock } from './components/Lock'
 import { Hero, Pipeline } from './components/Overview'
 import { Charts, Ranking } from './components/Analytics'
 import { Jobs, JobSheet } from './components/Jobs'
-import { Inbox, Timeline } from './components/Inbox'
+import { Inbox, Timeline, who } from './components/Inbox'
 import { Settings } from './components/Settings'
 import { Section, Toast } from './components/ui'
 
@@ -55,7 +55,7 @@ export default function App() {
           toast(`وصلك ${fresh.length} إيميل جديد`)
           if ('Notification' in window && Notification.permission === 'granted') {
             const reg = await navigator.serviceWorker?.getRegistration()
-            const body = fresh.map((e) => `${e.Company || e.From}: ${e.Subject}`).join('\n')
+            const body = fresh.map((e) => `${who(e)}: ${e.Subject}`).join('\n')
             if (reg) reg.showNotification('AhmadZz Jobs', { body, icon: './icons/icon-192.png', tag: 'mail' })
             else new Notification('AhmadZz Jobs', { body })
           }
