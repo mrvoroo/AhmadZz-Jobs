@@ -46,6 +46,7 @@ export interface Payload {
   applications: Application[]
   emails: Email[]
   activity: Activity[]
+  telegram?: boolean
   updatedAt: string
 }
 

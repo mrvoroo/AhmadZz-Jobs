@@ -170,7 +170,7 @@ export default function App() {
       </nav>}
 
       <JobSheet app={selected} onClose={() => setSelected(null)} onStatus={changeStatus} />
-      <Settings open={settings} onClose={() => setSettings(false)} onSaved={load} onLogout={() => { setData(null); setLocked(true); setWrongKey(false) }} toast={toast} />
+      <Settings open={settings} onClose={() => setSettings(false)} onSaved={load} onLogout={() => { setData(null); setLocked(true); setWrongKey(false) }} toast={toast} telegram={data?.telegram} />
       <Toast text={toastText} />
     </div>
   )

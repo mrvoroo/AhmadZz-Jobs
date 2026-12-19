@@ -83,6 +83,7 @@ function doPost(e) {
       case 'skipReply': return json_(setEmailField_(body.emailId, 'ReplyStatus', 'Not needed'));
       case 'saveNote': return json_(setAppField_(body.id, 'Notes', body.note));
       case 'checkNow': return json_({ ok: true, added: checkInbox() });
+      case 'connectTelegram': return json_(connectTelegram_(body.token));
       case 'testNotify': notify_('AhmadZz Jobs: notifications are working.'); return json_({ ok: true });
       default: return json_({ ok: false, error: 'unknown action' });
     }
@@ -106,6 +107,7 @@ function readAll_() {
     applications: rows_(appsSheet_()),
     emails: rows_(ss.getSheetByName(SHEET_EMAILS)),
     activity: rows_(ss.getSheetByName(SHEET_ACTIVITY)).slice(-60),
+    telegram: Boolean(PropertiesService.getScriptProperties().getProperty('TG_CHAT_ID')),
     updatedAt: new Date().toISOString()
   };
 }
@@ -443,6 +445,27 @@ function aiDraft_(cat, app, from, subject, text, sig) {
 }
 
 /* ---------------- notifications ---------------- */
+
+/* Links your Telegram bot: saves the token, finds your chat from the /start message you sent the bot, and sends a test. */
+function connectTelegram_(token) {
+  var p = PropertiesService.getScriptProperties();
+  token = String(token || p.getProperty('TG_TOKEN') || '').trim();
+  if (!/^\d+:[\w-]{20,}$/.test(token)) return { ok: false, error: 'bad_token' };
+  var me = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getMe', { muteHttpExceptions: true }).getContentText());
+  if (!me.ok) return { ok: false, error: 'bad_token' };
+  p.setProperty('TG_TOKEN', token);
+  var up = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates', { muteHttpExceptions: true }).getContentText());
+  var chat = null;
+  (up.result || []).forEach(function (u) {
+    var m = u.message || u.edited_message;
+    if (m && m.chat && m.chat.type === 'private') chat = m.chat.id;
+  });
+  if (!chat) return { ok: false, error: 'no_chat', bot: me.result.username };
+  p.setProperty('TG_CHAT_ID', String(chat));
+  notify_('تمام! إشعارات AhmadZz Jobs اشتغلت. أي رد من شركة هيوصلك هنا.');
+  log_('تيليجرام اتربط');
+  return { ok: true, bot: me.result.username };
+}
 
 function notify_(msg) {
   var p = PropertiesService.getScriptProperties();
