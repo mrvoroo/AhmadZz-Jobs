@@ -295,7 +295,7 @@ function companyFrom_(subject, from) {
   return m ? m[1].trim() : senderName_(from).replace(/\s+via linkedin/i, '').replace(/\s*(hr|careers|talent acquisition|recruitment|jobs)$/i, '').trim();
 }
 
-var STOP_WORDS = /^(company|group|solutions?|technolog(y|ies)|tech|middle|east|consult(ing|ech)?|services|holding|limited|ltd|inc|llc|co|the|and|for|of|saudi|arabia|ksa|egypt|riyadh|jeddah|dammam|cairo|systems?|global|international|digital|motors?|ls|eg)$/;
+var STOP_WORDS = /^(company|group|solutions?|technolog(y|ies)|tech|middle|east|consult(ing|ech)?|services|holding|limited|ltd|inc|llc|co|the|and|for|of|saudi|arabia|ksa|egypt|riyadh|jeddah|dammam|cairo|systems?|global|international|digital|motors?|ls|eg|team|teams|recruitment|recruiting|recruiter|talent|careers?|jobs?|hiring|people|human|resources|acquisition|hr|contractor|official|pharma|foods?|energy|data)$/;
 
 function appWords_(company) {
   var name = norm_(company).replace(/confidentiel/g, 'confidential').replace(/[^a-z0-9\u0600-\u06ff ]/g, ' ');
@@ -327,7 +327,8 @@ function matchApp_(apps, subject, from, body) {
       var sc = scoreApp_(a, parts[i]);
       if (sc > bestScore) { bestScore = sc; best = a; }
     });
-    if (bestScore >= 4) return best;
+    // Body text is full of generic words, so it needs a stronger match than the subject or sender.
+    if (bestScore >= (i === 2 ? 5 : 4)) return best;
   }
   return null;
 }
