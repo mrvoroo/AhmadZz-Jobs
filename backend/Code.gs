@@ -206,6 +206,9 @@ function checkInbox() { return scan_(2, false); }
 function scan_(days, silent) {
   var ss = SpreadsheetApp.getActive();
   var me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  // Rows typed as =SPLIT() formulas are frozen to plain values so status updates never break them.
+  var appsRange = appsSheet_().getDataRange();
+  appsRange.copyTo(appsRange, { contentsOnly: true });
   var apps = rows_(appsSheet_());
   var emailSh = ss.getSheetByName(SHEET_EMAILS);
   var known = {};
