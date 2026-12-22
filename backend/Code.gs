@@ -224,7 +224,7 @@ function sendReply_(emailId, text) {
 
 // Bulk mail that is never a reply to an application: job alerts, newsletters, account/security mail.
 var NOISE_SENDER = /newsletters?-?noreply|beehiiv|substack|mailchimp|medium\.com|job ?alerts?|jobalerts|jobs-listings|glassdoor|naukrigulf|newsletter|news@|digest|marketing|notifications?@|security|accounts?@|no-?reply@(bayt|gulftalent)/i;
-var NOISE_SUBJECT = /jobs? for you|new jobs|more jobs|is hiring|are hiring|hiring for|job alert|apply now|you may be a fit|similar to|recommended|top \d+|matches|password|verify|verification|sign[- ]?in|security|welcome to|newsletter|webinar|weekly|digest|people of the year|connect|invitation to connect|accepted your invitation|viewed your profile|appeared in \d+ searches|endorsed you|congratulate|work anniversary|birthday|reacted to|commented on|mentioned you|النشرة|تطابقات|اختيارات اليوم|وظائف جديدة|كلمة المرور/i;
+var NOISE_SUBJECT = /saved job|job.s expiring|apply to your saved|jobs? (you may be|for you)|is hiring|new jobs? (in|for)|jobs? for you|new jobs|more jobs|is hiring|are hiring|hiring for|job alert|apply now|you may be a fit|similar to|recommended|top \d+|matches|password|verify|verification|sign[- ]?in|security|welcome to|newsletter|webinar|weekly|digest|people of the year|connect|invitation to connect|accepted your invitation|viewed your profile|appeared in \d+ searches|endorsed you|congratulate|work anniversary|birthday|reacted to|commented on|mentioned you|النشرة|تطابقات|اختيارات اليوم|وظائف جديدة|كلمة المرور/i;
 
 // Strong signals (checked in this order).
 var RX_OFFER = /offer letter|job offer|pleased to offer|happy to offer|extend (you )?an offer|عرض وظيفي|عرض عمل/i;
