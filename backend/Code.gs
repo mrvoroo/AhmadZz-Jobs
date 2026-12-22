@@ -358,7 +358,7 @@ function analyze_(apps, from, subject, text) {
   var app = m.app;
   var noise = NOISE_SENDER.test(from) || NOISE_SUBJECT.test(subject);
   var cat = classify_(subject, body);
-  if (noise && !(app && cat !== 'Info')) return null;
+  if (noise && !(app && cat !== 'Info' && m.level === 0)) return null;
   var ats = /linkedin\.com|workable|greenhouse|lever\.co|smartrecruiters|bayt|gulftalent|wuzzuf|myworkday|successfactors|taleo|zohorecruit|recruitee|bamboohr|jobvite|icims|teamtailor|talentblueprint/i.test(from);
   var jobCtx = JOB_CTX.test(subject) || ats;
   // Mail matched only through its body, or not matched at all, must at least look like hiring mail.
