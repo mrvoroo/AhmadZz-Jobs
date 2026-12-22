@@ -35,6 +35,9 @@ export interface Email {
   DraftText: string
   ReplyStatus: string
   Link: string
+  Role?: string
+  Body?: string
+  Match?: string
 }
 
 export interface Activity {
@@ -75,7 +78,19 @@ export const CATEGORY_AR: Record<string, string> = {
   Question: 'سؤال',
   Assessment: 'اختبار',
   Confirmation: 'تأكيد استلام',
+  Viewed: 'شافوا طلبك',
   Info: 'معلومة',
+}
+
+export const VERDICT_AR: Record<string, string> = {
+  Rejection: 'الشركة رفضت الطلب ومش هتكمل فيه',
+  Interview: 'دعوة لمقابلة: لازم ترد وتحدد ميعاد',
+  Offer: 'عرض وظيفي',
+  Assessment: 'مطلوب منك اختبار أو مهمة',
+  Question: 'الشركة سألتك سؤال ومستنية ردك',
+  Viewed: 'الشركة فتحت طلبك وشافته',
+  Confirmation: 'الشركة استلمت طلبك، مستني المراجعة',
+  Info: 'تحديث عن طلبك',
 }
 
 export const TRACK_AR: Record<string, string> = {

@@ -2,11 +2,11 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import { CheckCheck, ExternalLink, Inbox as InboxIcon, Send } from 'lucide-react'
 import type { Activity, Email } from '../lib/types'
-import { CATEGORY_AR } from '../lib/types'
+import { CATEGORY_AR, VERDICT_AR } from '../lib/types'
 import { Modal } from './ui'
 
 const CAT_COLOR: Record<string, string> = {
-  Interview: '#34d399', Offer: '#fbbf24', Rejection: '#f87171', Question: '#22d3ee', Assessment: '#a78bfa', Confirmation: '#60a5fa', Info: '#94a3b8',
+  Interview: '#34d399', Offer: '#fbbf24', Rejection: '#f87171', Question: '#22d3ee', Assessment: '#a78bfa', Confirmation: '#60a5fa', Viewed: '#38bdf8', Info: '#94a3b8',
 }
 
 export function who(e: Email) {
@@ -19,6 +19,8 @@ export function who(e: Email) {
   return dom ? dom[1].replace(/^(mail|email|jobs|careers)\./, '') : raw
 }
 
+export const CAT_COLORS = CAT_COLOR
+
 export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e: Email, text: string) => Promise<void>; onSkip: (e: Email) => void }) {
   const [open, setOpen] = useState<Email | null>(null)
   const [text, setText] = useState('')
@@ -28,12 +30,16 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
   const groups = {
     pending: sorted.filter((e) => e.ReplyStatus === 'Pending'),
     replies: sorted.filter((e) => e.Category !== 'Confirmation'),
+    good: sorted.filter((e) => /Interview|Offer|Assessment|Question/.test(e.Category)),
+    rejected: sorted.filter((e) => e.Category === 'Rejection'),
     confirm: sorted.filter((e) => e.Category === 'Confirmation'),
     all: sorted,
   }
   const tabs: { id: keyof typeof groups; label: string }[] = [
     { id: 'pending', label: 'محتاج ردك' },
     { id: 'replies', label: 'ردود الشركات' },
+    { id: 'good', label: 'مقابلات وأسئلة' },
+    { id: 'rejected', label: 'رفض' },
     { id: 'confirm', label: 'تأكيد استلام' },
     { id: 'all', label: 'الكل' },
   ]
@@ -75,9 +81,10 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
                 {e.ReplyStatus === 'Sent' && <span className="inline-flex items-center gap-1 text-xs text-white/50"><CheckCheck size={14} />اترد عليه</span>}
                 <span className="num ms-auto text-xs text-white/40">{String(e.Date).slice(0, 16).replace('T', ' ')}</span>
               </div>
-              <div className="truncate font-semibold" dir="auto">{e.Subject}</div>
-              <div className="truncate text-sm text-white/55" dir="auto">{who(e)}</div>
-              <p className="mt-1 line-clamp-2 text-sm text-white/45" dir="auto">{e.Snippet}</p>
+              <div className="mb-1 text-sm font-semibold" style={{ color: c }}>{VERDICT_AR[e.Category] || ''}</div>
+              <div className="truncate text-sm text-white/80" dir="auto">{who(e)}{e.Role ? ' • ' + e.Role : ''}</div>
+              <div className="truncate text-sm text-white/55" dir="auto">{e.Subject}</div>
+              <p className="mt-1 line-clamp-2 text-sm text-white/45" dir="auto">{e.Body || e.Snippet}</p>
             </motion.button>
           )
         })}
@@ -91,10 +98,14 @@ export function Inbox({ emails, onSend, onSkip }: { emails: Email[]; onSend: (e:
       <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open ? who(open) : 'إيميل'}>
         {open && (
           <div className="space-y-4">
+            <div className="rounded-xl p-3 text-sm font-semibold" style={{ background: (CAT_COLOR[open.Category] || '#94a3b8') + '22', color: CAT_COLOR[open.Category] || '#cbd5e1' }}>
+              {VERDICT_AR[open.Category] || open.Category}
+              <div className="mt-1 text-xs font-normal text-white/70" dir="auto">{open.Role ? 'الوظيفة: ' + open.Role : (open.Category !== 'Confirmation' ? 'مقدرتش أحدد أنهي وظيفة عند الشركة دي بالظبط، افتح الإيميل للتأكد' : '')}</div>
+            </div>
             <div className="rounded-xl bg-white/5 p-3">
               <div className="text-xs text-white/45" dir="auto">{open.From}</div>
               <div className="mt-1 font-semibold" dir="auto">{open.Subject}</div>
-              <p className="mt-2 text-sm leading-relaxed text-white/70" dir="auto">{open.Snippet}</p>
+              <p className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-white/75" dir="auto">{open.Body || open.Snippet}</p>
             </div>
             {open.ReplyStatus === 'Pending' ? (
               <>

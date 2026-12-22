@@ -26,7 +26,7 @@ var SHEET_ACTIVITY = 'Activity';
 var APP_HEADERS = ['ID', 'Company', 'Role', 'Status', 'Date', 'Location', 'Country', 'Track', 'CV', 'Source',
   'Fit', 'Why', 'JobURL', 'CompanySite', 'Notes', 'LastUpdate'];
 var EMAIL_HEADERS = ['ID', 'Date', 'From', 'Subject', 'Snippet', 'Company', 'AppID', 'Category', 'NeedsReply',
-  'ThreadId', 'MessageId', 'DraftId', 'DraftText', 'ReplyStatus', 'Link'];
+  'ThreadId', 'MessageId', 'DraftId', 'DraftText', 'ReplyStatus', 'Link', 'Role', 'Body', 'Match'];
 var ACT_HEADERS = ['Date', 'Event'];
 
 /* ---------------- setup ---------------- */
@@ -228,7 +228,7 @@ var NOISE_SUBJECT = /jobs? for you|new jobs|more jobs|is hiring|are hiring|hirin
 
 // Strong signals (checked in this order).
 var RX_OFFER = /offer letter|job offer|pleased to offer|happy to offer|extend (you )?an offer|عرض وظيفي|عرض عمل/i;
-var RX_REJECT = /unfortunately|not (be )?(moving|proceeding) forward|decided to (move|proceed) with other|other candidates|not been successful|were not selected|position has been filled|regret to inform|للأسف|نعتذر عن/i;
+var RX_REJECT = /unfortunately|not (be )?(moving|proceeding|progressing) forward|decided (not )?to (move|proceed|pursue) (forward )?with other|decided not to (move|proceed)|other candidates|not been successful|were not selected|have not been selected|position has been filled|regret to inform|للأسف|نعتذر عن|لم يتم (اختيارك|قبولك)/i;
 var RX_INVITE = /invite you (to|for) (an?|the|a short|a brief)? ?(interview|call|meeting|chat)|interview invitation|invitation (to|for) (an? )?interview|schedule (an?|your|the) (interview|call)|book (a|your) (slot|time|interview)|calendly\.com|share your availability|let us know your availability|when (are|would) you (be )?available|shortlisted|move (you )?forward to the next (stage|step)|دعوة (لـ|ل)?مقابلة|تحديد موعد (ال)?مقابلة|ترشيحك/i;
 var RX_ASSESS = /online assessment|technical (test|assessment)|take[- ]home|hackerrank|codility|testgorilla|coding (test|challenge)|complete (the|this|an) (assessment|test|task)|اختبار/i;
 var RX_CONFIRM = /thank(s| you) for (applying|your application|your interest)|application (was|has been) (sent|received|submitted)|your application was sent|we (have )?received your application|received your (application|cv|resume)|application (received|confirmation)|we will review|review your application|شكرا(ً)? (لك )?على (تقديمك|اهتمامك)|تم استلام طلبك/i;
@@ -237,7 +237,55 @@ var NOREPLY = /no-?reply|noreply|do-not-reply|donotreply|notifications?@|mailer/
 
 function scanQuery_(days) { return 'in:inbox newer_than:' + days + 'd -from:me -category:promotions'; }
 
-function checkInbox() { return scan_(2, false); }
+function checkInbox() { ensureDaily_(); return scan_(2, false); }
+
+/* Installs the end-of-day Telegram report once (22:00 Riyadh). */
+function ensureDaily_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyReport'; });
+  if (!has) ScriptApp.newTrigger('dailyReport').timeBased().atHour(22).nearMinute(0).everyDays(1).inTimezone('Asia/Riyadh').create();
+}
+
+/* Fit is stored as 1-10 or High/Medium/Low; returns 0-10. */
+function fitScore_(f) {
+  if (typeof f === 'number' || /^\d+(\.\d+)?$/.test(String(f))) return Math.max(0, Math.min(10, Number(f)));
+  return { high: 8, medium: 6, low: 4 }[String(f).toLowerCase()] || 5;
+}
+
+/* Chance estimate from the data we really have: fit with the job + what the company already did. */
+function chance_(a) {
+  if (a.Status === 'Rejected') return 0;
+  if (a.Status === 'Offer') return 100;
+  var base = fitScore_(a.Fit) * 7;                       // 0-70 from fit
+  var bonus = { Interview: 30, Replied: 20, Viewed: 10 }[a.Status] || 0;
+  return Math.min(95, Math.round(base + bonus));
+}
+
+function dailyReport() {
+  var today = Utilities.formatDate(new Date(), 'Asia/Riyadh', 'yyyy-MM-dd');
+  var apps = rows_(appsSheet_());
+  var emails = rows_(SpreadsheetApp.getActive().getSheetByName(SHEET_EMAILS));
+  var todays = apps.filter(function (a) { return String(a.Date).slice(0, 10) === today; });
+  var cvs = todays.filter(function (a) { return /tailored/i.test(a.CV); }).length;
+  var cls = todays.filter(function (a) { return /cover letter/i.test(a.Notes); }).length;
+  var mails = emails.filter(function (e) { return String(e.Date).slice(0, 10) === today; });
+  var count = function (c) { return mails.filter(function (e) { return e.Category === c; }).length; };
+  var total = apps.length, rejected = apps.filter(function (a) { return a.Status === 'Rejected'; }).length;
+  var open = apps.filter(function (a) { return a.Status !== 'Rejected'; })
+    .map(function (a) { return { a: a, c: chance_(a) }; }).sort(function (x, y) { return y.c - x.c; });
+  var line = function (o, i) { return (i + 1) + '. ' + o.a.Company + ' - ' + o.a.Role + ' (' + o.c + '%)' + (o.a.Status !== 'Applied' ? ' [' + o.a.Status + ']' : ''); };
+  var msg = '📊 تقرير اليوم ' + today + '\n\n' +
+    '📝 قدمنا النهارده على: ' + todays.length + ' وظيفة\n' +
+    '📄 سير ذاتية مخصصة: ' + cvs + '\n✉️ خطابات تقديم مخصصة: ' + cls + '\n\n' +
+    '📬 ردود النهارده: ' + mails.length + '\n   🎉 مقابلات: ' + count('Interview') + '\n   ❌ رفض: ' + count('Rejection') +
+    '\n   👀 شافوا الطلب: ' + count('Viewed') + '\n   ❓ أسئلة: ' + count('Question') + '\n\n' +
+    '📈 الإجمالي: ' + total + ' تقديم، منهم ' + rejected + ' رفض و' + (total - rejected) + ' لسه مفتوحين\n\n' +
+    '🏅 أعلى الوظايف فرصة (تقدير من درجة التوافق وتصرف الشركة):\n' + open.slice(0, 10).map(line).join('\n');
+  if (todays.length) msg += '\n\n🆕 وظايف النهارده بالترتيب:\n' + todays.map(function (a) { return { a: a, c: chance_(a) }; })
+    .sort(function (x, y) { return y.c - x.c; }).map(line).join('\n');
+  notify_(msg);
+  log_('اتبعت تقرير اليوم على تيليجرام');
+  return msg;
+}
 
 /* Scans Gmail. silent=true: no notifications and no activity spam (used by repair). */
 function scan_(days, silent) {
@@ -263,36 +311,41 @@ function scan_(days, silent) {
       var from = m.getFrom();
       if (me && from.toLowerCase().indexOf(me) >= 0) return;
       var subject = m.getSubject() || '';
-      var text = (m.getPlainBody() || '').slice(0, 5000);
+      var plain = m.getPlainBody() || '', htmlText = '';
+      try { htmlText = htmlToText_(m.getBody() || ''); } catch (err) { htmlText = ''; }
+      var text = tidy_(plain + '\n' + htmlText).slice(0, 8000);
+      var readable = clean_(htmlText.length > 80 ? htmlText : plain).slice(0, 1800);
       var r = analyze_(apps, from, subject, text);
       if (!r) return;
 
       var draftText = '', draftId = '';
-      if (r.needsReply) {
+      if (r.needsReply && r.app) {
         draftText = writeDraft_(r.cat, r.app, from, subject, text);
         try { draftId = m.createDraftReply(draftText).getId(); } catch (err) { draftId = ''; }
       }
       var id = Utilities.getUuid().slice(0, 8);
-      emailSh.appendRow([id, m.getDate(), from, subject, clean_(text).slice(0, 300),
-        r.app ? r.app.Company : companyFrom_(subject, from), r.app ? r.app.ID : '', r.cat, r.needsReply ? 'Yes' : 'No',
-        t.getId(), m.getId(), draftId, draftText, r.needsReply ? 'Pending' : 'Not needed',
-        'https://mail.google.com/mail/u/0/#all/' + t.getId()]);
+      appendObj_(emailSh, {
+        ID: id, Date: m.getDate(), From: from, Subject: subject, Snippet: readable.slice(0, 300),
+        Company: r.app ? r.app.Company : (r.company || companyFrom_(subject, from)), AppID: r.app ? r.app.ID : '',
+        Category: r.cat, NeedsReply: draftId ? 'Yes' : 'No', ThreadId: t.getId(), MessageId: m.getId(),
+        DraftId: draftId, DraftText: draftText, ReplyStatus: draftId ? 'Pending' : 'Not needed',
+        Link: 'https://mail.google.com/mail/u/0/#all/' + t.getId(), Role: r.app ? r.app.Role : '',
+        Body: readable, Match: r.match
+      });
       known[m.getId()] = true;
       added++;
 
       if (r.app) {
         var newStatus = { Interview: 'Interview', Rejection: 'Rejected', Offer: 'Offer', Assessment: 'Replied', Question: 'Replied', Confirmation: 'Applied' }[r.cat];
-        var rank = { Draft: 0, Applied: 1, Replied: 2, Interview: 3, Rejected: 3, Offer: 4 };
+        var rank = { '': 0, Draft: 0, Applied: 1, Replied: 2, Interview: 3, Rejected: 3, Offer: 4 };
         if (newStatus && (rank[newStatus] || 0) >= (rank[r.app.Status] || 0) && r.app.Status !== newStatus) {
           setAppField_(r.app.ID, 'Status', newStatus);
+          setAppField_(r.app.ID, 'LastUpdate', new Date());
           r.app.Status = newStatus;
         }
       }
-      if (!silent && r.cat !== 'Confirmation') {
-        notify_(icon_(r.cat) + ' ' + (r.app ? r.app.Company : senderName_(from)) + '\n' + subject +
-          (r.needsReply ? '\n\nA reply draft is ready in the app. Review it, then press Send.' : ''));
-      }
-      if (!silent) log_(catAr_(r.cat) + ': ' + (r.app ? r.app.Company : senderName_(from)) + ' - ' + subject);
+      if (!silent && r.cat !== 'Confirmation') notify_(emailMessage_(r, from, subject, readable, t.getId()));
+      if (!silent) log_(catAr_(r.cat) + ': ' + (r.app ? r.app.Company + ' - ' + r.app.Role : senderName_(from)) + ' | ' + subject);
     });
   });
   return added;
@@ -300,25 +353,30 @@ function scan_(days, silent) {
 
 /* Returns null for mail that is not about your applications. */
 function analyze_(apps, from, subject, text) {
-  var body = text.slice(0, 2500);
-  var all = subject + '\n' + body;
-  var app = matchApp_(apps, subject, from.replace(/<.*>/, ''), body.slice(0, 1500));
+  var body = text.slice(0, 6000);
+  var m = matchApp_(apps, subject, from.replace(/<.*>/, ''), body);
+  var app = m.app;
   var noise = NOISE_SENDER.test(from) || NOISE_SUBJECT.test(subject);
   var cat = classify_(subject, body);
-  // Bulk / promo mail is dropped unless it clearly concerns one of your applications.
   if (noise && !(app && cat !== 'Info')) return null;
-  if (!app && cat === 'Info') return null;
-  if (!app && cat === 'Question' && NOREPLY.test(from)) return null;
+  // Info mail is kept only when the subject or sender itself names the company.
+  if (cat === 'Info' && !(app && m.level <= 1)) return null;
+  if (!app && !m.ambiguous && cat === 'Question' && NOREPLY.test(from)) return null;
   var person = !NOREPLY.test(from) && !/linkedin\.com|workable|greenhouse|lever\.co|smartrecruiters|bayt|gulftalent|wuzzuf|myworkday|successfactors|taleo/i.test(from.replace(/.*</, ''));
   var needsReply = (cat === 'Interview' || cat === 'Question' || cat === 'Offer' || (cat === 'Assessment' && person)) && !NOREPLY.test(from);
-  return { app: app, cat: cat, needsReply: needsReply };
+  return { app: app, cat: cat, needsReply: needsReply, match: m.note, company: m.company };
 }
 
 function classify_(subject, body) {
   var all = subject + '\n' + body;
+  // LinkedIn puts the real decision only in its template id (the visible text is in images/HTML).
+  if (/jobs_application_rejected/.test(body)) return 'Rejection';
+  if (/jobs_application_viewed|application_viewed/.test(body)) return 'Viewed';
   if (RX_OFFER.test(all)) return 'Offer';
-  // An auto "thanks for applying" stays a confirmation even if its body mentions interviews or "unfortunately".
-  if (RX_CONFIRM.test(subject)) return RX_INVITE.test(body) && !RX_CONFIRM.test(body) ? 'Interview' : 'Confirmation';
+  if (RX_CONFIRM.test(subject)) {
+    if (RX_REJECT_STRONG.test(body)) return 'Rejection';
+    return RX_INVITE.test(body) && !RX_CONFIRM.test(body) ? 'Interview' : 'Confirmation';
+  }
   if (RX_REJECT.test(all)) return 'Rejection';
   if (RX_INVITE.test(all)) return 'Interview';
   if (RX_ASSESS.test(all)) return 'Assessment';
@@ -327,8 +385,45 @@ function classify_(subject, body) {
   return 'Info';
 }
 
+var RX_REJECT_STRONG = /not (be )?(moving|proceeding|progressing) (forward|further)|decided (not )?to (move|proceed|pursue|progress) (forward )?with (other|another)|decided not to (move|proceed|progress)|not to (move|proceed) (forward|further) with your|other candidates (whose|who)|more closely (match|matches|align)|not been successful|were not selected|have not been selected|will not be (moving|progressing|taking)|unable to (offer|progress|move forward)|position has been filled|regret to inform|لم يتم (اختيارك|قبولك)|نأسف لإبلاغك/i;
 function norm_(s) {
   return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/* Removes invisible padding characters that mail templates use (they push real text out of reach). */
+function tidy_(s) {
+  return String(s).replace(/[\u034f\u200b-\u200f\u2060\ufeff\u00ad\u2007]/g, '').replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+}
+
+function htmlToText_(h) {
+  return tidy_(String(h).replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&(rsquo|lsquo|#39|#x27);/g, "'")
+    .replace(/&(quot|ldquo|rdquo);/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#\d+;/g, ' '));
+}
+
+/* Appends a row by header name; adds any missing header columns first. */
+function appendObj_(sh, obj) {
+  var lastCol = Math.max(sh.getLastColumn(), 1);
+  var head = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+  Object.keys(obj).forEach(function (k) {
+    if (head.indexOf(k) < 0) { head.push(k); sh.getRange(1, head.length).setValue(k).setFontWeight('bold'); }
+  });
+  sh.appendRow(head.map(function (h) { return obj[h] !== undefined ? obj[h] : ''; }));
+}
+
+function verdictAr_(cat) {
+  return { Rejection: '❌ رفض: الشركة مش هتكمل في الوظيفة دي', Interview: '🎉 دعوة لمقابلة: محتاج ترد وتحدد ميعاد',
+    Offer: '🏆 عرض وظيفي', Assessment: '📝 مطلوب منك اختبار أو مهمة', Question: '❓ الشركة سألتك سؤال ومستنية ردك',
+    Viewed: '👀 الشركة فتحت طلبك وشافته', Confirmation: '✅ الشركة استلمت طلبك', Info: 'ℹ️ تحديث' }[cat] || cat;
+}
+
+function emailMessage_(r, from, subject, readable, threadId) {
+  var head = verdictAr_(r.cat);
+  var who = r.app ? ('🏢 ' + r.app.Company + '\n💼 ' + r.app.Role) : ('🏢 ' + (r.company || senderName_(from)) + (r.company ? '\n⚠️ ' + 'مش متأكد أنهي وظيفة بالظبط عند الشركة دي' : ''));
+  var body = readable.replace(/\s+/g, ' ').slice(0, 550);
+  return head + '\n' + who + '\n📨 ' + subject + '\n\n' + body + (readable.length > 550 ? '…' : '') +
+    (r.needsReply ? '\n\n✍️ في رد جاهز في الموقع، راجعه ودوس إرسال.' : '') + '\n\n🔗 https://mail.google.com/mail/u/0/#all/' + threadId;
 }
 
 function clean_(s) { return String(s).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim(); }
@@ -360,20 +455,41 @@ function scoreApp_(a, hay) {
   return score;
 }
 
-/* The subject decides first (it names the company), then the sender, then the body. */
+function roleScore_(a, hay) {
+  var words = norm_(a.Role).replace(/[^a-z0-9\u0600-\u06ff ]/g, ' ').split(/\s+/)
+    .filter(function (w) { return w.length > 2 && !/^(and|the|for|with|junior|senior|specialist|officer|consultant|remote|hybrid|onsite|riyadh|cairo|contractor|full|time)$/.test(w); });
+  var sc = 0;
+  words.forEach(function (w) { if (hay.indexOf(w) >= 0) sc += w.length; });
+  return words.length ? sc / words.join('').length : 0;
+}
+
+/* The subject decides first (it names the company), then the sender, then the body.
+ * When several applications share the company, the role named in the mail decides.
+ * Returns {app, level, ambiguous, note, company}. app is null when the mail cannot be tied to ONE application. */
 function matchApp_(apps, subject, from, body) {
-  var parts = [norm_(subject).replace(/confidentiel/g, 'confidential'), norm_(from), norm_(body)];
+  var parts = [norm_(subject).replace(/confidentiel/g, 'confidential'), norm_(from), norm_(body).slice(0, 2500)];
+  var whole = parts.join('\n');
   for (var i = 0; i < parts.length; i++) {
-    var best = null, bestScore = 0;
+    var bestScore = 0, cands = [];
     apps.forEach(function (a) {
       if (!a.Company) return;
       var sc = scoreApp_(a, parts[i]);
-      if (sc > bestScore) { bestScore = sc; best = a; }
+      if (sc > bestScore) { bestScore = sc; cands = [a]; } else if (sc && sc === bestScore) cands.push(a);
     });
-    // Body text is full of generic words, so it needs a stronger match than the subject or sender.
-    if (bestScore >= (i === 2 ? 5 : 4)) return best;
+    if (bestScore < (i === 2 ? 5 : 4)) continue;
+    // A body match must not contradict the company the subject names (e.g. "sent to Wipro" vs an Oracle row).
+    var named = (subject.match(/(?:sent to|applying to|application (?:to|at|for) .*? at| at)\s+([^|,\-–!]+?)\s*$/i) || [])[1];
+    if (i === 2 && named && scoreApp_(cands[0], norm_(named)) === 0) continue;
+    if (cands.length === 1) {
+      var generic = !appWords_(cands[0].Company).length || /confidential/i.test(cands[0].Company);
+      if (generic && roleScore_(cands[0], whole) < 0.5) return { app: null, level: i, ambiguous: true, note: 'confidential company, role not confirmed', company: cands[0].Company };
+      return { app: cands[0], level: i, ambiguous: false, note: ['subject', 'sender', 'body'][i] };
+    }
+    var ranked = cands.map(function (a) { return { a: a, s: roleScore_(a, whole) }; }).sort(function (x, y) { return y.s - x.s; });
+    if (ranked[0].s >= 0.5 && ranked[0].s > ranked[1].s) return { app: ranked[0].a, level: i, ambiguous: false, note: ['subject', 'sender', 'body'][i] + ' + role' };
+    return { app: null, level: i, ambiguous: true, note: cands.length + ' applications at this company, role not named', company: cands[0].Company };
   }
-  return null;
+  return { app: null, level: 9, ambiguous: false, note: 'no match' };
 }
 
 /* ---------------- one-time repair ----------------
@@ -403,7 +519,7 @@ function repair() {
   }
   // Statuses are rebuilt from the emails below (only automatic statuses; Draft stays until a confirmation arrives).
   var aSh = appsSheet_(), aVals = aSh.getDataRange().getValues(), sc = aVals[0].indexOf('Status');
-  for (var i = 1; i < aVals.length; i++) if (/^(Replied|Interview|Rejected)$/.test(aVals[i][sc])) aSh.getRange(i + 1, sc + 1).setValue('Applied');
+  for (var i = 1; i < aVals.length; i++) if (/^(Replied|Interview|Rejected|)$/.test(String(aVals[i][sc]).trim())) aSh.getRange(i + 1, sc + 1).setValue('Applied');
   var emailSh = ss.getSheetByName(SHEET_EMAILS);
   var removed = 0;
   rows_(emailSh).forEach(function (e) {
@@ -434,7 +550,7 @@ function appsSheet_() {
 }
 
 function catAr_(cat) {
-  return { Interview: 'مقابلة', Offer: 'عرض وظيفي', Rejection: 'رفض', Question: 'سؤال', Assessment: 'اختبار', Confirmation: 'تأكيد استلام', Info: 'معلومة' }[cat] || cat;
+  return { Interview: 'مقابلة', Offer: 'عرض وظيفي', Rejection: 'رفض', Question: 'سؤال', Assessment: 'اختبار', Confirmation: 'تأكيد استلام', Viewed: 'شافوا طلبك', Info: 'معلومة' }[cat] || cat;
 }
 
 function icon_(cat) {
