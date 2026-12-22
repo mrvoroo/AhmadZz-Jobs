@@ -67,7 +67,44 @@ function doGet(e) {
   var action = e.parameter.action || 'data';
   if (action === 'data') return json_({ ok: true, data: readAll_() });
   if (action === 'ping') return json_({ ok: true, now: new Date().toISOString() });
+  if (action === 'add') return json_(addApps_(JSON.parse(e.parameter.rows || '[]')));
+  if (action === 'list') {
+    var a = readAll_().applications || [];
+    return json_({ ok: true, list: a.map(function (x) { return x.ID + '|' + x.Company + '|' + x.Role + '|' + x.Status; }) });
+  }
   return json_({ ok: false, error: 'unknown action' });
+}
+
+/* Adds application rows sent by the agent. Skips duplicates (same company + role). */
+function addApps_(rows) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sh = appsSheet_();
+    var data = sh.getDataRange().getValues();
+    var head = data[0];
+    var maxId = 0, seen = {};
+    for (var i = 1; i < data.length; i++) {
+      maxId = Math.max(maxId, Number(data[i][0]) || 0);
+      seen[(String(data[i][1]) + '|' + String(data[i][2])).toLowerCase()] = 1;
+    }
+    var today = Utilities.formatDate(new Date(), 'Asia/Riyadh', 'yyyy-MM-dd');
+    var added = [];
+    rows.forEach(function (r) {
+      var k = (String(r.Company) + '|' + String(r.Role)).toLowerCase();
+      if (seen[k]) return;
+      seen[k] = 1;
+      r.ID = ++maxId;
+      r.Status = r.Status || 'Applied';
+      r.Date = r.Date || today;
+      r.LastUpdate = today;
+      sh.appendRow(head.map(function (h) { return r[h] !== undefined ? r[h] : ''; }));
+      added.push(r.ID + '|' + r.Company);
+    });
+    return { ok: true, added: added };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function doPost(e) {
