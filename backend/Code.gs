@@ -223,7 +223,7 @@ function sendReply_(emailId, text) {
 /* ---------------- Gmail scan ---------------- */
 
 // Bulk mail that is never a reply to an application: job alerts, newsletters, account/security mail.
-var NOISE_SENDER = /job ?alerts?|jobalerts|jobs-listings|glassdoor|naukrigulf|newsletter|news@|digest|marketing|notifications?@|security|accounts?@|no-?reply@(bayt|gulftalent)/i;
+var NOISE_SENDER = /newsletters?-?noreply|beehiiv|substack|mailchimp|medium\.com|job ?alerts?|jobalerts|jobs-listings|glassdoor|naukrigulf|newsletter|news@|digest|marketing|notifications?@|security|accounts?@|no-?reply@(bayt|gulftalent)/i;
 var NOISE_SUBJECT = /jobs? for you|new jobs|more jobs|is hiring|are hiring|hiring for|job alert|apply now|you may be a fit|similar to|recommended|top \d+|matches|password|verify|verification|sign[- ]?in|security|welcome to|newsletter|webinar|weekly|digest|people of the year|connect|invitation to connect|accepted your invitation|viewed your profile|appeared in \d+ searches|endorsed you|congratulate|work anniversary|birthday|reacted to|commented on|mentioned you|النشرة|تطابقات|اختيارات اليوم|وظائف جديدة|كلمة المرور/i;
 
 // Strong signals (checked in this order).
@@ -359,6 +359,10 @@ function analyze_(apps, from, subject, text) {
   var noise = NOISE_SENDER.test(from) || NOISE_SUBJECT.test(subject);
   var cat = classify_(subject, body);
   if (noise && !(app && cat !== 'Info')) return null;
+  var ats = /linkedin\.com|workable|greenhouse|lever\.co|smartrecruiters|bayt|gulftalent|wuzzuf|myworkday|successfactors|taleo|zohorecruit|recruitee|bamboohr|jobvite|icims|teamtailor|talentblueprint/i.test(from);
+  var jobCtx = JOB_CTX.test(subject) || ats;
+  // Mail matched only through its body, or not matched at all, must at least look like hiring mail.
+  if (!jobCtx && (!app || m.level === 2)) return null;
   // Info mail is kept only when the subject or sender itself names the company.
   if (cat === 'Info' && !(app && m.level <= 1)) return null;
   if (!app && !m.ambiguous && cat === 'Question' && NOREPLY.test(from)) return null;
@@ -384,6 +388,8 @@ function classify_(subject, body) {
   if (RX_QUESTION.test(all)) return 'Question';
   return 'Info';
 }
+
+var JOB_CTX = /application|applying|applied|candida|interview|position|role|job|vacanc|hiring|recruit|\bcv\b|resume|offer|assessment|وظيف|طلب|مقابل|ترشيح|توظيف/i;
 
 var RX_REJECT_STRONG = /not (be )?(moving|proceeding|progressing) (forward|further)|decided (not )?to (move|proceed|pursue|progress) (forward )?with (other|another)|decided not to (move|proceed|progress)|not to (move|proceed) (forward|further) with your|other candidates (whose|who)|more closely (match|matches|align)|not been successful|were not selected|have not been selected|will not be (moving|progressing|taking)|unable to (offer|progress|move forward)|position has been filled|regret to inform|لم يتم (اختيارك|قبولك)|نأسف لإبلاغك/i;
 function norm_(s) {
